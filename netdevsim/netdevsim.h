@@ -82,6 +82,12 @@ struct nsim_dpll_pin {
 	struct dpll_pin *pin;
 	struct netdevsim *ns;
 	enum dpll_pin_direction direction;
+	enum dpll_pin_state state_on_dpll;
+	enum dpll_pin_state state_on_pin;
+	u32 prio;
+	s64 phase_offset;
+	s32 phase_adjust;
+	s64 ffo;
 	u64 frequency;
 };
 
@@ -90,8 +96,8 @@ struct nsim_dpll {
 	struct dpll_device *eec_dpll;
 	struct dpll_pin *gnss_pin;
 	struct nsim_dpll_pin gnss_pin_priv;
-	struct dpll_pin *ext_pins[4];
-	struct nsim_dpll_pin ext_pin_privs[4];
+	struct dpll_pin *ext_pins[10];
+	struct nsim_dpll_pin ext_pin_privs[10];
 	int num_ext_pins;
 	struct list_head port_pins;
 	u64 clock_id;
@@ -468,6 +474,7 @@ struct nsim_bus_dev {
 	bool init;
 	bool wpc; /* WPC NIC: enables DPLL + GNSS emulation */
 	int logical_clk_id;
+	u64 hw_clk_id; /* E810-style EUI-64 clock identity (0 = use logical id) */
 	struct pci_addr pci_addr;
 };
 
@@ -476,6 +483,6 @@ void nsim_bus_exit(void);
 
 int fakepci_init(void);
 void fakepci_exit(void);
-int create_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function);
+int create_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function, u64 clock_id);
 int remove_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function);
 struct pci_dev *find_fake_pci_device_by_addr(u16 domain, u8 bus, u8 device, u8 function);

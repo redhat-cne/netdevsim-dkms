@@ -28,12 +28,15 @@ MODULE_PARM_DESC(pci_bus_nr, "Domain number where the fake pci host bridge will 
 static struct pci_bus *root_bus;
 struct device *fake_bridge_parent_dev;
 /* List to track fake PCI devices */
+#define FAKE_PCI_CFG_SIZE	PCI_CFG_SPACE_EXP_SIZE
+
 struct fake_pci_device {
 	struct pci_dev *pci_dev;
 	struct list_head list;
 	u8 bus;
 	u8 device;
 	u8 function;
+	u8 config_space[FAKE_PCI_CFG_SIZE];
 };
 
 static LIST_HEAD(fake_devices_list);
@@ -57,7 +60,7 @@ static struct arm_sysdata sysdata = {
 };
 #endif
 
-static u8 pci_fake_devs_config_space[PCI_CFG_SPACE_SIZE];
+static u8 pci_fake_devs_config_space[FAKE_PCI_CFG_SIZE];
 
 /* Find fake device by address */
 static struct fake_pci_device *find_fake_device(u8 bus, u8 device, u8 function)
@@ -85,34 +88,37 @@ int bridge_read_op(struct pci_bus *bus, unsigned int devfn, int where, int size,
 	/* Check if this device/function exists in our fake devices list */
 	mutex_lock(&fake_devices_mutex);
 	fake_dev = find_fake_device(bus->number, dev, func);
-	mutex_unlock(&fake_devices_mutex);
 
 	if (!fake_dev) {
+		mutex_unlock(&fake_devices_mutex);
 		/* Device doesn't exist, return 0xFFFFFFFF as per PCI spec */
 		*val = 0xFFFFFFFF;
 		return PCIBIOS_DEVICE_NOT_FOUND;
 	}
 
 	/* Bounds check */
-	if (where >= PCI_CFG_SPACE_SIZE) {
+	if (where < 0 || where + size > FAKE_PCI_CFG_SIZE) {
+		mutex_unlock(&fake_devices_mutex);
 		*val = 0;
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 	}
 
     switch (size) {
     case 1:
-        *val = pci_fake_devs_config_space[where];
+        *val = fake_dev->config_space[where];
         break;
     case 2:
-        *val = *(u16 *)&pci_fake_devs_config_space[where];
+        *val = *(u16 *)&fake_dev->config_space[where];
         break;
     case 4:
-        *val = *(u32 *)&pci_fake_devs_config_space[where];
+        *val = *(u32 *)&fake_dev->config_space[where];
         break;
     default:
+        mutex_unlock(&fake_devices_mutex);
         *val = 0;
         return PCIBIOS_BAD_REGISTER_NUMBER;
     }
+    mutex_unlock(&fake_devices_mutex);
 
     return PCIBIOS_SUCCESSFUL;
 };
@@ -128,17 +134,18 @@ int bridge_write_op(struct pci_bus *bus, unsigned int devfn, int where, int size
 	/* Check if this device/function exists in our fake devices list */
 	mutex_lock(&fake_devices_mutex);
 	fake_dev = find_fake_device(bus->number, dev, func);
-	mutex_unlock(&fake_devices_mutex);
-
 	if (!fake_dev) {
+		mutex_unlock(&fake_devices_mutex);
 		/* Device doesn't exist */
 		return PCIBIOS_DEVICE_NOT_FOUND;
 	}
 
 	/* Bounds check */
-	if (where >= PCI_CFG_SPACE_SIZE) {
+	if (where < 0 || where + size > FAKE_PCI_CFG_SIZE) {
+		mutex_unlock(&fake_devices_mutex);
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 	}
+	mutex_unlock(&fake_devices_mutex);
 
 	/* For this fake implementation, we'll just log the write but not actually store it */
 	/* In a real implementation, you might want to handle specific registers */
@@ -187,8 +194,8 @@ static void init_fake_pci_devices_config(void)
 {
     u8 *config = pci_fake_devs_config_space;
 
-    /* Clear entire config space */
-    memset(config, 0, PCI_CFG_SPACE_SIZE);
+    /* Clear entire extended config space */
+    memset(config, 0, FAKE_PCI_CFG_SIZE);
 
     /* Device/Vendor ID (0x00-0x03) */
     *(u16 *)&config[0x00] = FAKE_VENDOR_ID;
@@ -229,11 +236,24 @@ static void init_fake_pci_devices_config(void)
     /* Interrupt Pin (0x3D) */
     config[0x3D] = 0x01;  /* INTA# */
 
-    pr_info("netdevsim: Initialized config space for fake device\n");
+    /*
+     * Advertise a PCIe capability so the kernel exposes the 4 KiB
+     * extended config space (the daemon resolves the DPLL clock ID from
+     * the DSN). DSN is at 0x100 with capability ID 3.
+     */
+    config[0x34] = 0x40;              /* capability list pointer */
+    config[0x40] = 0x10;              /* PCI_CAP_ID_EXP */
+    config[0x41] = 0x00;              /* next capability */
+    *(u16 *)&config[0x42] = 0x0002;    /* PCIe v2, endpoint */
+
+    *(u16 *)&config[0x100] = 0x0003;   /* PCI_EXT_CAP_ID_DSN */
+    *(u16 *)&config[0x102] = 0x0001;   /* version 1, next = 0 */
+
+    pr_info("netdevsim: Initialized extended config space for fake device\n");
 }
 
 /* Create a fake PCI device entry */
-int create_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function)
+int create_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function, u64 clock_id)
 {
 	struct fake_pci_device *fake_dev;
 
@@ -287,6 +307,9 @@ int create_fake_pci_device(u16 domain, u8 bus, u8 device, u8 function)
 	fake_dev->bus = bus;
 	fake_dev->device = device;
 	fake_dev->function = function;
+	memcpy(fake_dev->config_space, pci_fake_devs_config_space,
+	       FAKE_PCI_CFG_SIZE);
+	*(u64 *)&fake_dev->config_space[0x104] = clock_id;
 
 	/* Add to our tracking list */
 	list_add(&fake_dev->list, &fake_devices_list);
@@ -450,7 +473,7 @@ int fakepci_init(void)
 		pci_domain_nr(root_bus), to_pci_host_bridge(root_bus->bridge)->domain_nr);
 
 	// Create fake <bus-nr>:00:0 device
-	ret = create_fake_pci_device(pci_domain_nr(root_bus), pci_bus_nr, 0, 0);
+	ret = create_fake_pci_device(pci_domain_nr(root_bus), pci_bus_nr, 0, 0, 0);
 	if (ret) {
 		pr_err("netdevsim: Failed to create fake %02x:00:0 device\n", pci_bus_nr);
 		return ret;

@@ -11,13 +11,29 @@ Based on Linux 6.9.5 kernel sources.
 | Module | Description |
 |--------|-------------|
 | `netdevsim.ko` | Enhanced netdevsim with fake PCI, DPLL, ethtool, logical clock IDs |
-| `nsim_ptp_mock.ko` | Mock PTP clock with kref lifecycle, 2-pin layout, EXTTS simulation |
+| `nsim_ptp_mock.ko` | Mock PTP clock with kref lifecycle, 5-pin layout, EXTTS and PEROUT simulation |
 | `nsim_ptp.ko` | PTP core with `nsim_ptp_class` export and `get_ptp_clock_info()` helper |
 | `nsim_dpll.ko` | DPLL subsystem with `genlmsg_multicast_allns` for cross-namespace events |
 
 > **Note:** Modules are renamed from the upstream names (`ptp` → `nsim_ptp`,
 > `dpll` → `nsim_dpll`, `ptp_mock` → `nsim_ptp_mock`) to avoid symbol
 > conflicts with the kernel's built-in PTP and DPLL subsystems.
+
+## T-BC / E810 DPLL emulation
+
+The DPLL device exposes a PPS and an EEC DPLL with the pins used by the E810
+T-BC plugin: `GNSS-1PPS`, `SMA1`, `SMA2`, `U.FL1`, `U.FL2`,
+`CVL-SDP20`…`CVL-SDP23`, and one SyncE pin per netdevsim PF port. Pin
+state-on-DPLL/state-on-pin, priority, direction, frequency, phase-adjust, and
+FFO are writable, so the plugin can apply its T-BC pin map and holdover
+configuration. The mock PHC accepts `PTP_CLK_REQ_PEROUT` so the SDP22 1PPS
+output setup succeeds, and generates EXTTS 1PPS events for `ts2phc`.
+
+This is a control-plane emulation. The mock PHC 1PPS/PEROUT is not physically
+routed into the DPLL, DPLL lock/phase values are synthetic, and the precise
+T-GM→T-BC phase-recovery loop is not modeled. See the ptp-operator
+`docs/tbc-netdevsim.md` page for the full emulated/not-emulated matrix and the
+T-BC test topology.
 
 ## Kernel Compatibility
 

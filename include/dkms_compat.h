@@ -194,13 +194,15 @@ __dkms_hrtimer_dummy(struct hrtimer *t)
 #endif
 
 /*
- * ---- UDP_TUNNEL_NIC_INFO_MAY_SLEEP removal --------------------------------
+ * ---- UDP_TUNNEL_NIC_INFO_MAY_SLEEP ---------------------------------------
  *
- * The flag was removed in v6.17 when the UDP tunnel NIC infrastructure
- * switched from rtnl_lock to a dedicated mutex.  Define it as 0 so
- * existing code that sets the flag becomes a harmless no-op.
+ * The flag was added in v6.9 and removed in v6.17 when the UDP tunnel NIC
+ * infrastructure switched from rtnl_lock to a dedicated mutex.  Define it as
+ * 0 on kernels before v6.9 (Ubuntu 22.04 / 6.8) and from v6.17 on so existing
+ * code that sets the flag becomes a harmless no-op.
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0) || \
+    LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
   #define UDP_TUNNEL_NIC_INFO_MAY_SLEEP	0
 #endif
 

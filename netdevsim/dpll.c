@@ -32,6 +32,12 @@
 
 /* ---- device ops -------------------------------------------------------- */
 
+static void nsim_dpll_notify(struct nsim_dpll *ndpll)
+{
+	if (ndpll)
+		schedule_work(&ndpll->ntf_work);
+}
+
 static int nsim_dpll_mode_get(DPLL_DEVICE_CONST struct dpll_device *dpll,
 			      void *priv, enum dpll_mode *mode,
 			      struct netlink_ext_ack *extack)
@@ -73,6 +79,19 @@ static const struct dpll_device_ops nsim_dpll_device_ops = {
 
 /* ---- pin ops ----------------------------------------------------------- */
 
+static int nsim_dpll_pin_frequency_set(DPLL_PIN_CONST struct dpll_pin *pin,
+				       void *pin_priv,
+				       DPLL_DEVICE_CONST struct dpll_device *dpll,
+				       void *dpll_priv, const u64 frequency,
+				       struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->frequency = frequency;
+	nsim_dpll_notify(dpll_priv);
+	return 0;
+}
+
 static int nsim_dpll_pin_frequency_get(DPLL_PIN_CONST struct dpll_pin *pin,
 				       void *pin_priv,
 				       DPLL_DEVICE_CONST struct dpll_device *dpll,
@@ -82,6 +101,20 @@ static int nsim_dpll_pin_frequency_get(DPLL_PIN_CONST struct dpll_pin *pin,
 	struct nsim_dpll_pin *npin = pin_priv;
 
 	*frequency = npin->frequency;
+	return 0;
+}
+
+static int nsim_dpll_pin_direction_set(DPLL_PIN_CONST struct dpll_pin *pin,
+				       void *pin_priv,
+				       DPLL_DEVICE_CONST struct dpll_device *dpll,
+				       void *dpll_priv,
+				       const enum dpll_pin_direction direction,
+				       struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->direction = direction;
+	nsim_dpll_notify(dpll_priv);
 	return 0;
 }
 
@@ -98,6 +131,32 @@ static int nsim_dpll_pin_direction_get(DPLL_PIN_CONST struct dpll_pin *pin,
 	return 0;
 }
 
+static int nsim_dpll_pin_state_on_pin_get(DPLL_PIN_CONST struct dpll_pin *pin,
+					  void *pin_priv,
+					  DPLL_PIN_CONST struct dpll_pin *parent_pin,
+					  void *parent_pin_priv,
+					  enum dpll_pin_state *state,
+					  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*state = npin->state_on_pin;
+	return 0;
+}
+
+static int nsim_dpll_pin_state_on_pin_set(DPLL_PIN_CONST struct dpll_pin *pin,
+					  void *pin_priv,
+					  DPLL_PIN_CONST struct dpll_pin *parent_pin,
+					  void *parent_pin_priv,
+					  const enum dpll_pin_state state,
+					  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->state_on_pin = state;
+	return 0;
+}
+
 static int nsim_dpll_pin_state_on_dpll_get(DPLL_PIN_CONST struct dpll_pin *pin,
 					   void *pin_priv,
 					   DPLL_DEVICE_CONST struct dpll_device *dpll,
@@ -105,7 +164,48 @@ static int nsim_dpll_pin_state_on_dpll_get(DPLL_PIN_CONST struct dpll_pin *pin,
 					   enum dpll_pin_state *state,
 					   struct netlink_ext_ack *extack)
 {
-	*state = DPLL_PIN_STATE_CONNECTED;
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*state = npin->state_on_dpll;
+	return 0;
+}
+
+static int nsim_dpll_pin_state_on_dpll_set(DPLL_PIN_CONST struct dpll_pin *pin,
+					   void *pin_priv,
+					   DPLL_DEVICE_CONST struct dpll_device *dpll,
+					   void *dpll_priv,
+					   const enum dpll_pin_state state,
+					   struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->state_on_dpll = state;
+	nsim_dpll_notify(dpll_priv);
+	return 0;
+}
+
+static int nsim_dpll_pin_prio_get(DPLL_PIN_CONST struct dpll_pin *pin,
+				  void *pin_priv,
+				  DPLL_DEVICE_CONST struct dpll_device *dpll,
+				  void *dpll_priv, u32 *prio,
+				  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*prio = npin->prio;
+	return 0;
+}
+
+static int nsim_dpll_pin_prio_set(DPLL_PIN_CONST struct dpll_pin *pin,
+				  void *pin_priv,
+				  DPLL_DEVICE_CONST struct dpll_device *dpll,
+				  void *dpll_priv, const u32 prio,
+				  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->prio = prio;
+	nsim_dpll_notify(dpll_priv);
 	return 0;
 }
 
@@ -115,22 +215,82 @@ static int nsim_dpll_pin_phase_offset_get(DPLL_PIN_CONST struct dpll_pin *pin,
 					  void *dpll_priv, s64 *phase_offset,
 					  struct netlink_ext_ack *extack)
 {
-	*phase_offset = 0;
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*phase_offset = npin->phase_offset;
+	return 0;
+}
+
+static int nsim_dpll_pin_phase_adjust_get(DPLL_PIN_CONST struct dpll_pin *pin,
+					  void *pin_priv,
+					  DPLL_DEVICE_CONST struct dpll_device *dpll,
+					  void *dpll_priv, s32 *phase_adjust,
+					  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*phase_adjust = npin->phase_adjust;
+	return 0;
+}
+
+static int nsim_dpll_pin_phase_adjust_set(DPLL_PIN_CONST struct dpll_pin *pin,
+					  void *pin_priv,
+					  DPLL_DEVICE_CONST struct dpll_device *dpll,
+					  void *dpll_priv,
+					  const s32 phase_adjust,
+					  struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	npin->phase_adjust = phase_adjust;
+	nsim_dpll_notify(dpll_priv);
+	return 0;
+}
+
+static int nsim_dpll_pin_ffo_get(DPLL_PIN_CONST struct dpll_pin *pin,
+				 void *pin_priv,
+				 DPLL_DEVICE_CONST struct dpll_device *dpll,
+				 void *dpll_priv, s64 *ffo,
+				 struct netlink_ext_ack *extack)
+{
+	struct nsim_dpll_pin *npin = pin_priv;
+
+	*ffo = npin->ffo;
 	return 0;
 }
 
 static const struct dpll_pin_ops nsim_dpll_gnss_pin_ops = {
+	.frequency_set	    = nsim_dpll_pin_frequency_set,
 	.frequency_get	    = nsim_dpll_pin_frequency_get,
+	.direction_set	    = nsim_dpll_pin_direction_set,
 	.direction_get	    = nsim_dpll_pin_direction_get,
+	.state_on_pin_get   = nsim_dpll_pin_state_on_pin_get,
+	.state_on_pin_set   = nsim_dpll_pin_state_on_pin_set,
 	.state_on_dpll_get  = nsim_dpll_pin_state_on_dpll_get,
+	.state_on_dpll_set  = nsim_dpll_pin_state_on_dpll_set,
+	.prio_get	    = nsim_dpll_pin_prio_get,
+	.prio_set	    = nsim_dpll_pin_prio_set,
 	.phase_offset_get   = nsim_dpll_pin_phase_offset_get,
+	.phase_adjust_get   = nsim_dpll_pin_phase_adjust_get,
+	.phase_adjust_set   = nsim_dpll_pin_phase_adjust_set,
+	.ffo_get	    = nsim_dpll_pin_ffo_get,
 };
 
 static const struct dpll_pin_ops nsim_dpll_rclk_pin_ops = {
+	.frequency_set	    = nsim_dpll_pin_frequency_set,
 	.frequency_get	    = nsim_dpll_pin_frequency_get,
+	.direction_set	    = nsim_dpll_pin_direction_set,
 	.direction_get	    = nsim_dpll_pin_direction_get,
+	.state_on_pin_get   = nsim_dpll_pin_state_on_pin_get,
+	.state_on_pin_set   = nsim_dpll_pin_state_on_pin_set,
 	.state_on_dpll_get  = nsim_dpll_pin_state_on_dpll_get,
+	.state_on_dpll_set  = nsim_dpll_pin_state_on_dpll_set,
+	.prio_get	    = nsim_dpll_pin_prio_get,
+	.prio_set	    = nsim_dpll_pin_prio_set,
 	.phase_offset_get   = nsim_dpll_pin_phase_offset_get,
+	.phase_adjust_get   = nsim_dpll_pin_phase_adjust_get,
+	.phase_adjust_set   = nsim_dpll_pin_phase_adjust_set,
+	.ffo_get	    = nsim_dpll_pin_ffo_get,
 };
 
 /* Match gnss-sim default --holdover-timeout (Kind cannot write sysfs).
@@ -381,11 +541,11 @@ static int ubx_build_ack(u8 *buf, size_t bufsz, u8 acked_cls, u8 acked_id)
 			       payload, UBX_ACK_ACK_LEN);
 }
 
-static int ubx_build_nav_status(u8 *buf, size_t bufsz, u8 gps_fix)
+static int ubx_build_nav_status(u8 *buf, size_t bufsz, u8 gps_fix, u32 itow)
 {
 	u8 payload[UBX_NAV_STATUS_LEN] = {};
 
-	ubx_put_le32(payload, ubx_get_itow());
+	ubx_put_le32(payload, itow);
 	payload[4] = gps_fix;
 	payload[5] = (gps_fix >= 2) ? 0x0D : 0x00;
 	payload[6] = 0x00;	/* fixStat */
@@ -397,12 +557,12 @@ static int ubx_build_nav_status(u8 *buf, size_t bufsz, u8 gps_fix)
 			       payload, UBX_NAV_STATUS_LEN);
 }
 
-static int ubx_build_nav_clock(u8 *buf, size_t bufsz, u8 gps_fix)
+static int ubx_build_nav_clock(u8 *buf, size_t bufsz, u8 gps_fix, u32 itow)
 {
 	u8 payload[UBX_NAV_CLOCK_LEN] = {};
 	u32 t_acc = (gps_fix >= 2) ? 10 : 999999;
 
-	ubx_put_le32(payload, ubx_get_itow());
+	ubx_put_le32(payload, itow);
 	ubx_put_le32(payload + 4, 0);		/* clkB: clock bias (ns) */
 	ubx_put_le32(payload + 8, 0);		/* clkD: clock drift (ns/s) */
 	ubx_put_le32(payload + 12, t_acc);	/* tAcc: time accuracy (ns) */
@@ -450,18 +610,23 @@ static enum hrtimer_restart nsim_ubx_timer_cb(struct hrtimer *timer)
 					       ubx_timer);
 	u8 buf[UBX_OVERHEAD + UBX_NAV_CLOCK_LEN];
 	unsigned long flags;
+	u32 itow;
 	int len;
 
 	if (!ndpll->ubx_nav_enabled || !ndpll->gnss_dev)
 		return HRTIMER_NORESTART;
 
+	itow = ubx_get_itow();
+
 	spin_lock_irqsave(&ndpll->gnss_lock, flags);
 
-	len = ubx_build_nav_status(buf, sizeof(buf), ndpll->gnss_gps_fix);
+	len = ubx_build_nav_status(buf, sizeof(buf), ndpll->gnss_gps_fix,
+				   itow);
 	if (len > 0)
 		gnss_insert_raw(ndpll->gnss_dev, buf, len);
 
-	len = ubx_build_nav_clock(buf, sizeof(buf), ndpll->gnss_gps_fix);
+	len = ubx_build_nav_clock(buf, sizeof(buf), ndpll->gnss_gps_fix,
+				  itow);
 	if (len > 0)
 		gnss_insert_raw(ndpll->gnss_dev, buf, len);
 
@@ -727,10 +892,12 @@ static int nsim_gnss_write_raw(struct gnss_device *gdev,
 
 			if (id == UBX_NAV_STATUS)
 				len = ubx_build_nav_status(resp, sizeof(resp),
-							   ndpll->gnss_gps_fix);
+						   ndpll->gnss_gps_fix,
+						   ubx_get_itow());
 			else
 				len = ubx_build_nav_clock(resp, sizeof(resp),
-							  ndpll->gnss_gps_fix);
+						  ndpll->gnss_gps_fix,
+						  ubx_get_itow());
 			if (len > 0)
 				nsim_ubx_insert_locked(ndpll, resp, len);
 		} else {
@@ -772,18 +939,40 @@ static struct dpll_pin_properties nsim_dpll_gnss_pin_props = {
 static struct dpll_pin_frequency nsim_dpll_ext_freq[] = {
 	DPLL_PIN_FREQUENCY_1PPS,
 	DPLL_PIN_FREQUENCY(DPLL_PIN_FREQUENCY_10_MHZ),
+	DPLL_PIN_FREQUENCY(1953125),
 };
 
-#define NSIM_DPLL_NUM_EXT_PINS	4
+#define NSIM_DPLL_NUM_EXT_PINS	10
 #define NSIM_DPLL_EXT_PIN_BASE	(NSIM_DPLL_GNSS_PIN_IDX + 1)
 
 static const char *nsim_dpll_ext_pin_labels[NSIM_DPLL_NUM_EXT_PINS] = {
 	"SMA1", "SMA2", "U.FL1", "U.FL2",
+	"CVL-SDP20", "CVL-SDP21", "CVL-SDP22", "CVL-SDP23",
+	"C827_0-RCLKA", "C827_0-RCLKB",
 };
 
 static const enum dpll_pin_direction nsim_dpll_ext_pin_dirs[NSIM_DPLL_NUM_EXT_PINS] = {
 	DPLL_PIN_DIRECTION_INPUT, DPLL_PIN_DIRECTION_OUTPUT,
 	DPLL_PIN_DIRECTION_INPUT, DPLL_PIN_DIRECTION_OUTPUT,
+	DPLL_PIN_DIRECTION_INPUT, DPLL_PIN_DIRECTION_OUTPUT,
+	DPLL_PIN_DIRECTION_OUTPUT, DPLL_PIN_DIRECTION_OUTPUT,
+	DPLL_PIN_DIRECTION_INPUT, DPLL_PIN_DIRECTION_INPUT,
+};
+
+static const enum dpll_pin_type nsim_dpll_ext_pin_types[NSIM_DPLL_NUM_EXT_PINS] = {
+	DPLL_PIN_TYPE_EXT, DPLL_PIN_TYPE_EXT,
+	DPLL_PIN_TYPE_EXT, DPLL_PIN_TYPE_EXT,
+	DPLL_PIN_TYPE_EXT, DPLL_PIN_TYPE_EXT,
+	DPLL_PIN_TYPE_EXT, DPLL_PIN_TYPE_EXT,
+	DPLL_PIN_TYPE_SYNCE_ETH_PORT, DPLL_PIN_TYPE_SYNCE_ETH_PORT,
+};
+
+static const u64 nsim_dpll_ext_pin_init_freq[NSIM_DPLL_NUM_EXT_PINS] = {
+	DPLL_PIN_FREQUENCY_1_HZ, DPLL_PIN_FREQUENCY_1_HZ,
+	DPLL_PIN_FREQUENCY_1_HZ, DPLL_PIN_FREQUENCY_1_HZ,
+	DPLL_PIN_FREQUENCY_1_HZ, DPLL_PIN_FREQUENCY_1_HZ,
+	DPLL_PIN_FREQUENCY_1_HZ, DPLL_PIN_FREQUENCY_1_HZ,
+	1953125, 1953125,
 };
 
 /* ---- helpers ----------------------------------------------------------- */
@@ -801,7 +990,11 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 	if (!ndpll)
 		return -ENOMEM;
 
-	ndpll->clock_id = NSIM_DPLL_CLOCK_ID;
+	ndpll->clock_id = nsim_dev->nsim_bus_dev->hw_clk_id ?
+		nsim_dev->nsim_bus_dev->hw_clk_id :
+		(nsim_dev->nsim_bus_dev->logical_clk_id >= 0 ?
+		 (u64)nsim_dev->nsim_bus_dev->logical_clk_id :
+		 NSIM_DPLL_CLOCK_ID);
 	ndpll->lock_status = DPLL_LOCK_STATUS_LOCKED_HO_ACQ;
 	INIT_LIST_HEAD(&ndpll->port_pins);
 
@@ -834,6 +1027,8 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 	/* GNSS input pin on PPS DPLL */
 	ndpll->gnss_pin_priv.direction = DPLL_PIN_DIRECTION_INPUT;
 	ndpll->gnss_pin_priv.frequency = DPLL_PIN_FREQUENCY_1_HZ;
+	ndpll->gnss_pin_priv.state_on_dpll = DPLL_PIN_STATE_CONNECTED;
+	ndpll->gnss_pin_priv.state_on_pin = DPLL_PIN_STATE_CONNECTED;
 
 	ndpll->gnss_pin = dpll_pin_get(ndpll->clock_id,
 				       NSIM_DPLL_GNSS_PIN_IDX, THIS_MODULE,
@@ -858,7 +1053,7 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 			struct dpll_pin *epin;
 
 			eprops.board_label = nsim_dpll_ext_pin_labels[i];
-			eprops.type = DPLL_PIN_TYPE_EXT;
+			eprops.type = nsim_dpll_ext_pin_types[i];
 			eprops.capabilities = 0;
 			eprops.freq_supported = nsim_dpll_ext_freq;
 			eprops.freq_supported_num =
@@ -875,7 +1070,11 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 			ndpll->ext_pin_privs[i].direction =
 				nsim_dpll_ext_pin_dirs[i];
 			ndpll->ext_pin_privs[i].frequency =
-				DPLL_PIN_FREQUENCY_1_HZ;
+				nsim_dpll_ext_pin_init_freq[i];
+			ndpll->ext_pin_privs[i].state_on_dpll =
+				DPLL_PIN_STATE_CONNECTED;
+			ndpll->ext_pin_privs[i].state_on_pin =
+				DPLL_PIN_STATE_CONNECTED;
 
 			err = dpll_pin_register(ndpll->pps_dpll, epin,
 						&nsim_dpll_gnss_pin_ops,
@@ -930,6 +1129,8 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 			}
 			npin->direction = DPLL_PIN_DIRECTION_OUTPUT;
 			npin->frequency = DPLL_PIN_FREQUENCY_10_MHZ;
+			npin->state_on_dpll = DPLL_PIN_STATE_CONNECTED;
+			npin->state_on_pin = DPLL_PIN_STATE_CONNECTED;
 			npin->ns = ns;
 
 			props.board_label = ns->netdev->name;

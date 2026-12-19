@@ -40,7 +40,7 @@ by the **nsim\_ symbol prefix** layer (see below).
 │              │                           │                   │
 │ PTP core:    │ Mock PTP clock:           │ DPLL subsystem:   │
 │ clock reg,   │ kref lifecycle,           │ device/pin reg,   │
-│ chardev,     │ 2-pin layout,             │ netlink,          │
+│ chardev,     │ 5-pin layout,             │ netlink,          │
 │ sysfs,       │ EXTTS simulation,         │ multicast_allns,  │
 │ vclock       │ logical clock IDs         │ change ntf        │
 │              │                           │                   │

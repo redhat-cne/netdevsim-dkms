@@ -231,6 +231,16 @@ static int mock_phc_enable(struct ptp_clock_info *info,
 		}
 		return 0;
 	}
+	case PTP_CLK_REQ_PEROUT:
+		/*
+		 * T-BC enables a 1PPS output on E810 SDP22 via the PHC
+		 * "period" sysfs file. netdevsim has no physical 1PPS pin,
+		 * but accepting the request lets the T-BC/E810 setup
+		 * complete instead of failing with -EOPNOTSUPP.
+		 */
+		if (rq->perout.index >= info->n_per_out)
+			return -EINVAL;
+		return 0;
 	default:
 		return -EOPNOTSUPP;
 	}
@@ -329,6 +339,8 @@ struct mock_phc *mock_phc_create(struct device *dev, int logical_clk_id)
 		.name		= "Mock-up PTP clock",
 		.max_adj	= MOCK_PHC_MAX_ADJ_PPB,
 		.n_ext_ts	= 1,
+		/* E810 uses channel 2 for the SDP22 1PPS output. */
+		.n_per_out	= 4,
 		.n_pins		= ARRAY_SIZE(phc->pins),
 		.pin_config	= phc->pins,
 		.adjfine	= mock_phc_adjfine,

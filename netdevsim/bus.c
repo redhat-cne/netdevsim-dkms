@@ -136,19 +136,20 @@ static const struct device_type nsim_bus_dev_type = {
 
 static struct nsim_bus_dev *
 nsim_bus_dev_new(unsigned int id, char *bus, int clk_id, unsigned int port_count,
-		 unsigned int num_queues, unsigned int wpc);
+		 unsigned int num_queues, unsigned int wpc, u64 hw_clk_id);
 
 static ssize_t
 new_device_store(const struct bus_type *bus, const char *buf, size_t count)
 {
 	unsigned int id, port_count, num_queues, wpc;
+	unsigned long long hw_clk_id = 0;
 	int clk_logical_id;
 	char *bus_str=kzalloc(32, GFP_KERNEL);
 	struct nsim_bus_dev *nsim_bus_dev;
 	int err;
 
 	pr_info("netdevsim: scanning pci address %s", buf);
-	err = sscanf(buf, "%u %s %d %u %u %u", &id, bus_str, &clk_logical_id, &port_count, &num_queues, &wpc);
+	err = sscanf(buf, "%u %s %d %u %u %u %llu", &id, bus_str, &clk_logical_id, &port_count, &num_queues, &wpc, &hw_clk_id);
 	switch (err) {
 	case 1:
 		strcpy(bus_str,"0000:00:01.0");
@@ -165,6 +166,7 @@ new_device_store(const struct bus_type *bus, const char *buf, size_t count)
 	case 5:
 		wpc = 0;
 		fallthrough;
+	case 7:
 	case 6:
 		if (id > INT_MAX) {
 			pr_err("netdevsim: Value of \"id\" is too big.\n");
@@ -184,7 +186,7 @@ new_device_store(const struct bus_type *bus, const char *buf, size_t count)
 	}
 
 	nsim_bus_dev = nsim_bus_dev_new(id, bus_str, clk_logical_id, port_count,
-					num_queues, wpc);
+					num_queues, wpc, hw_clk_id);
 	if (IS_ERR(nsim_bus_dev)) {
 		err = PTR_ERR(nsim_bus_dev);
 		goto err;
@@ -457,7 +459,7 @@ static int parse_pci_address(const char *str, struct pci_addr *pci_addr)
 static struct nsim_bus_dev *
 nsim_bus_dev_new(unsigned int id, char *pci_addr_str, int clk_logical_id,
 		 unsigned int port_count, unsigned int num_queues,
-		 unsigned int wpc)
+		 unsigned int wpc, u64 hw_clk_id)
 {
 	struct nsim_bus_dev *nsim_bus_dev;
 	int err;
@@ -476,7 +478,9 @@ nsim_bus_dev_new(unsigned int id, char *pci_addr_str, int clk_logical_id,
 	err = create_fake_pci_device(nsim_bus_dev->pci_addr.domain,
 		nsim_bus_dev->pci_addr.bus,
 		nsim_bus_dev->pci_addr.device,
-		nsim_bus_dev->pci_addr.function);
+		nsim_bus_dev->pci_addr.function,
+		hw_clk_id ? hw_clk_id :
+		(clk_logical_id < 0 ? 0ULL : (u64)clk_logical_id));
 	if (err) {
 		pr_err("Failed to create fake PCI device for PCI addr: %s\n", pci_addr_str);
 		kfree(nsim_bus_dev);
@@ -494,6 +498,7 @@ nsim_bus_dev_new(unsigned int id, char *pci_addr_str, int clk_logical_id,
 	nsim_bus_dev->initial_net = current->nsproxy->net_ns;
 	nsim_bus_dev->max_vfs = NSIM_BUS_DEV_MAX_VFS;
 	nsim_bus_dev->logical_clk_id = clk_logical_id;
+	nsim_bus_dev->hw_clk_id = hw_clk_id;
 	nsim_bus_dev->wpc = !!wpc;
 	/* Disallow using nsim_bus_dev */
 	smp_store_release(&nsim_bus_dev->init, false);
