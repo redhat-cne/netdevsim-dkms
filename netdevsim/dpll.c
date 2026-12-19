@@ -3,8 +3,8 @@
  * DPLL emulation for netdevsim
  *
  * Registers a pair of DPLL devices (PPS + EEC) with a user-space
- * controllable lock_status via sysfs, and a GNSS input pin with
- * zero phase offset.
+ * controllable lock_status via sysfs, and a GNSS input pin whose
+ * phase offset follows the shared mock PHC's extts_delay_ms.
  * Each PF netdev gets a SyncE-type output pin associated via
  * dpll_netdev_pin_set so the linuxptp-daemon can discover the DPLL
  * through netlink.
@@ -209,6 +209,31 @@ static int nsim_dpll_pin_prio_set(DPLL_PIN_CONST struct dpll_pin *pin,
 	return 0;
 }
 
+/*
+ * linuxptp-daemon phaseOffsetNanos does
+ *   ns = raw / DPLL_PIN_PHASE_OFFSET_DIVIDER / 1000
+ * with DPLL_PIN_PHASE_OFFSET_DIVIDER == 1000, so the netlink value for
+ * N nanoseconds is N * 1_000_000.
+ */
+#define NSIM_DPLL_PHASE_OFFSET_PER_NS	1000000LL
+
+static s64 nsim_dpll_extts_phase_offset(struct nsim_dpll *ndpll)
+{
+	unsigned int delay_ms;
+
+	if (!ndpll || !ndpll->phc)
+		return 0;
+
+	delay_ms = READ_ONCE(ndpll->phc->extts_delay_ms);
+	/*
+	 * A late 1PPS is a DPLL phase error on hardware. Keep delivering
+	 * the EXTTS edge (ptp_mock already does) and publish the same
+	 * delay here so a T-BC free-runs once the offset passes
+	 * LocalMaxHoldoverOffSet.
+	 */
+	return (s64)delay_ms * (s64)NSEC_PER_MSEC * NSIM_DPLL_PHASE_OFFSET_PER_NS;
+}
+
 static int nsim_dpll_pin_phase_offset_get(DPLL_PIN_CONST struct dpll_pin *pin,
 					  void *pin_priv,
 					  DPLL_DEVICE_CONST struct dpll_device *dpll,
@@ -216,8 +241,9 @@ static int nsim_dpll_pin_phase_offset_get(DPLL_PIN_CONST struct dpll_pin *pin,
 					  struct netlink_ext_ack *extack)
 {
 	struct nsim_dpll_pin *npin = pin_priv;
+	struct nsim_dpll *ndpll = dpll_priv;
 
-	*phase_offset = npin->phase_offset;
+	*phase_offset = npin->phase_offset + nsim_dpll_extts_phase_offset(ndpll);
 	return 0;
 }
 
@@ -997,6 +1023,16 @@ int nsim_dpll_init(struct nsim_dev *nsim_dev)
 		 NSIM_DPLL_CLOCK_ID);
 	ndpll->lock_status = DPLL_LOCK_STATUS_LOCKED_HO_ACQ;
 	INIT_LIST_HEAD(&ndpll->port_pins);
+	{
+		struct nsim_dev_port *port;
+
+		list_for_each_entry(port, &nsim_dev->port_list, list) {
+			if (port->ns && port->ns->phc) {
+				ndpll->phc = port->ns->phc;
+				break;
+			}
+		}
+	}
 
 	/* PPS DPLL */
 	ndpll->pps_dpll = dpll_device_get(ndpll->clock_id,

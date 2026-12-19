@@ -113,6 +113,8 @@ struct nsim_dpll {
 	enum dpll_lock_status lock_status;
 	struct kobject *sysfs_kobj;
 	struct kobj_attribute lock_status_attr;
+	/* Shared PHC; extts_delay_ms is reported as the PPS phase offset. */
+	struct mock_phc *phc;
 };
 
 struct nsim_ethtool_pauseparam {
